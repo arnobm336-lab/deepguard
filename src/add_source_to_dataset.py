@@ -73,7 +73,7 @@ def main() -> None:
             except NoFaceError:
                 skipped["no_face"] += 1
                 continue
-            except (ImageValidationError, OSError, ValueError):
+            except (ImageValidationError, OSError, ValueError, RuntimeError):
                 skipped["invalid"] += 1
                 continue
             # Deterministic split by hash: same image always lands in same split.

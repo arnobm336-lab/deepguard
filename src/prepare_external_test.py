@@ -54,7 +54,7 @@ def main() -> None:
             try:
                 img = validate_image(path.read_bytes(), max_bytes=10**9)
                 face = detector.crop(img)
-            except (NoFaceError, ImageValidationError, OSError, ValueError):
+            except (NoFaceError, ImageValidationError, OSError, ValueError, RuntimeError):
                 skipped += 1
                 continue
             digest = hashlib.sha256(face.tobytes()).hexdigest()[:16]
