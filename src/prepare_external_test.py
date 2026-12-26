@@ -53,6 +53,7 @@ def main() -> None:
                 break
             try:
                 img = validate_image(path.read_bytes(), max_bytes=10**9)
+                img.thumbnail((1024, 1024))
                 face = detector.crop(img)
             except (NoFaceError, ImageValidationError, OSError, ValueError, RuntimeError):
                 skipped += 1

@@ -18,6 +18,7 @@ cross-generator performance honestly.
 """
 import argparse
 import hashlib
+import json
 from pathlib import Path
 
 import torch
@@ -53,18 +54,42 @@ def main() -> None:
             raise SystemExit(f"{label} folder not found: {folder}")
 
     detector = FaceDetector("cuda" if torch.cuda.is_available() else "cpu")
+    # Crash guard: a segfault in MTCNN cannot be caught. Record the image
+    # about to be processed; if the previous run died on it, skip it once.
+    progress_file = args.data_root / f".add_source_{args.source_name}_progress.json"
+    crash_suspect = None
+    if progress_file.exists():
+        try:
+            crash_suspect = json.loads(progress_file.read_text()).get("path")
+        except (OSError, ValueError):
+            crash_suspect = None
+        progress_file.unlink(missing_ok=True)
+        if crash_suspect:
+            print(f"Previous run died on {crash_suspect}; skipping it this time.")
     # Existing crop filenames are <digest16>.png; skip anything already present.
     existing = {p.stem for p in args.data_root.rglob("*.png")}
     counts = {"train": {"real": 0, "fake": 0}, "val": {"real": 0, "fake": 0}}
     skipped = {"duplicate": 0, "no_face": 0, "invalid": 0}
 
     for label, folder in (("real", args.real_dir), ("fake", args.fake_dir)):
-        added = 0
+        # Resume-aware cap: crops from earlier partial runs count toward the cap,
+        # so re-running never walks deeper into the source folders than intended.
+        already = sum(1 for split in ("train", "val")
+                      for _ in (args.data_root / split / label).glob(f"{args.source_name}_*.png"))
+        added = already
+        if already:
+            print(f"{label}: resuming, {already} crops from this source already present")
         for path in iter_images(folder):
             if added >= args.max_per_class:
                 break
+            if crash_suspect and str(path) == crash_suspect:
+                skipped["invalid"] += 1
+                continue
+            progress_file.parent.mkdir(parents=True, exist_ok=True)
+            progress_file.write_text(json.dumps({"path": str(path)}))
             try:
                 img = validate_image(path.read_bytes(), max_bytes=10**9)
+                img.thumbnail((1024, 1024))  # huge images crash MTCNN on CPU
                 digest = digest_of(img)
                 if digest[:16] in existing:
                     skipped["duplicate"] += 1
@@ -84,8 +109,9 @@ def main() -> None:
             existing.add(digest[:16])
             counts[split][label] += 1
             added += 1
-        print(f"{label}: added {added} face crops from {folder}")
+        print(f"{label}: {added} total face crops from {folder}")
 
+    progress_file.unlink(missing_ok=True)
     print("Added:", counts)
     print("Skipped:", skipped)
     print("Next: retrain with  python -m src.train_v2 --data-root", args.data_root)
