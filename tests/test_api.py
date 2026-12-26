@@ -61,7 +61,7 @@ def test_predict_returns_per_image_results(checkpoint, tmp_path):
         body = c.post("/api/predict", files=_two()).json()
         assert body["success"] and len(body["results"]) == 2
         r = body["results"][0]
-        assert r["prediction"] in ("REAL", "FAKE") and abs(sum(r["probabilities"].values()) - 100) < 0.1
+        assert r["prediction"] in ("REAL", "FAKE", "UNCERTAIN") and abs(sum(r["probabilities"].values()) - 100) < 0.1
 
 
 def test_invalid_file_gives_per_image_error(checkpoint, tmp_path):

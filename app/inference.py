@@ -56,11 +56,20 @@ class Predictor:
         with self._lock:
             if gradcam:
                 logits, cam = self._forward_with_cam(x)
+                with torch.inference_mode():
+                    flip_logits = self.model(torch.flip(x, dims=[3]))
+                # Test-time augmentation: average original + horizontally
+                # flipped probabilities. Cheap, and reduces variance on
+                # out-of-distribution uploads.
+                probs = (
+                    F.softmax(logits.detach().float(), dim=1)
+                    + F.softmax(flip_logits.float(), dim=1)
+                )[0].cpu() / 2
             else:
                 with torch.inference_mode():
-                    logits = self.model(x)
+                    batch = torch.cat([x, torch.flip(x, dims=[3])], dim=0)
+                    probs = F.softmax(self.model(batch).float(), dim=1).mean(dim=0).cpu()
                 cam = None
-        probs = F.softmax(logits.detach().float(), dim=1)[0].cpu()
         out = {name: round(float(probs[idx]) * 100, 2) for name, idx in self.class_to_idx.items()}
         return out, (self._overlay(face, cam) if cam is not None else None)
 

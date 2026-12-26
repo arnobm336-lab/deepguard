@@ -6,7 +6,7 @@ from pathlib import Path
 import torch
 from sklearn.metrics import (
     accuracy_score, classification_report, confusion_matrix,
-    precision_recall_fscore_support,
+    precision_recall_fscore_support, roc_auc_score, roc_curve,
 )
 from torch.utils.data import DataLoader
 from torchvision import datasets
@@ -36,10 +36,13 @@ def main():
         raise SystemExit(f"No images found in {folder}")
     remap = {i: predictor.class_to_idx[name] for name, i in ds.class_to_idx.items()}
     loader = DataLoader(ds, batch_size=a.batch_size, shuffle=False, num_workers=2)
-    preds, labels = [], []
+    preds, labels, fake_probs = [], [], []
+    fake_idx_early = predictor.class_to_idx["fake"]
     with torch.inference_mode():
         for x, y in loader:
             logits = predictor.model(x.to(predictor.device))
+            probs = torch.softmax(logits.float(), dim=1).cpu()
+            fake_probs.extend(probs[:, fake_idx_early].tolist())
             preds.extend(logits.argmax(1).cpu().tolist())
             labels.extend([remap[int(v)] for v in y])
 
@@ -50,8 +53,27 @@ def main():
     precision, recall, f1, _ = precision_recall_fscore_support(
         labels, preds, pos_label=fake_idx, average="binary", zero_division=0
     )
+    # Threshold analysis: the default 0.5 cut is arbitrary. On an EXTERNAL
+    # set (generators never trained on), pick the threshold that balances
+    # fake recall against real false alarms, then set FAKE_THRESHOLD to it.
+    binary_labels = [1 if v == fake_idx else 0 for v in labels]
+    threshold_report = {}
+    if len(set(binary_labels)) == 2:
+        fpr, tpr, thresholds = roc_curve(binary_labels, fake_probs)
+        youden = tpr - fpr
+        best_i = int(youden.argmax())
+        threshold_report = {
+            "roc_auc": float(roc_auc_score(binary_labels, fake_probs)),
+            "recommended_threshold_youden": float(thresholds[best_i]),
+            "fake_recall_at_recommended": float(tpr[best_i]),
+            "real_false_positive_rate_at_recommended": float(fpr[best_i]),
+            "note": "Set FAKE_THRESHOLD to recommended_threshold_youden only "
+                    "when this split is external/cross-generator.",
+        }
+
     result = {
         "split": a.split,
+        "threshold_analysis": threshold_report,
         "data_root": str(a.data_root.resolve()),
         "num_images": len(labels),
         "accuracy": accuracy_score(labels, preds),

@@ -3,6 +3,7 @@
 Both the training scripts and the API import from here, so the two can never drift apart.
 """
 import io
+import random
 
 from PIL import Image, ImageOps
 from torchvision import transforms
@@ -59,9 +60,52 @@ normalize = transforms.Normalize(IMAGENET_MEAN, IMAGENET_STD)
 # Validation / test / inference: preprocessing only, no randomness.
 eval_transform = transforms.Compose([transforms.Resize(_size), transforms.ToTensor(), normalize])
 
-# Training only: mild augmentation.
+class RandomJPEGCompression:
+    """Re-encode as JPEG at a random quality.
+
+    Real uploads are usually JPEG-compressed / resized / screenshotted, while
+    dataset face crops are clean PNGs. Without this, the frequency branch can
+    learn "clean spectrum = fake, compressed spectrum = real" (or vice versa)
+    and fail on any image that did not come from the training dataset.
+    """
+
+    def __init__(self, p: float = 0.5, quality: tuple[int, int] = (35, 95)) -> None:
+        self.p = p
+        self.quality = quality
+
+    def __call__(self, img: Image.Image) -> Image.Image:
+        if random.random() > self.p:
+            return img
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=random.randint(*self.quality))
+        buf.seek(0)
+        return Image.open(buf).convert("RGB")
+
+
+class RandomDownscale:
+    """Shrink then upscale back, simulating low-resolution / resized uploads."""
+
+    def __init__(self, p: float = 0.3, min_size: int = 48) -> None:
+        self.p = p
+        self.min_size = min_size
+
+    def __call__(self, img: Image.Image) -> Image.Image:
+        if random.random() > self.p:
+            return img
+        w, h = img.size
+        small = random.randint(self.min_size, max(self.min_size, w - 1))
+        return img.resize((small, small), Image.BILINEAR).resize((w, h), Image.BILINEAR)
+
+
+# Training only: augmentation aimed at cross-generator / cross-source
+# generalization, not just in-dataset accuracy. Compression, blur and
+# downscaling destroy the exact spectral fingerprint of one generator, so the
+# model is forced to learn features that survive real-world uploads.
 train_transform = transforms.Compose([
     transforms.Resize(_size),
+    RandomJPEGCompression(p=0.5),
+    RandomDownscale(p=0.3),
+    transforms.RandomApply([transforms.GaussianBlur(kernel_size=3, sigma=(0.1, 1.0))], p=0.25),
     transforms.RandomHorizontalFlip(),
     transforms.ColorJitter(brightness=0.2, contrast=0.2, saturation=0.1),
     transforms.ToTensor(),

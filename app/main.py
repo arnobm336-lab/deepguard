@@ -24,10 +24,20 @@ def _analyze(state, image_id: int, filename: str, data: bytes, gradcam: bool) ->
         face = state.detector.crop(img)
         result.face_detected = True
         probs, cam = state.predictor.predict(face, gradcam=gradcam)
-        label = "FAKE" if probs["fake"] >= probs["real"] else "REAL"
+        fake_p = probs["fake"] / 100.0
+        # Tunable threshold (FAKE_THRESHOLD) instead of a hard-coded 50%, and
+        # an UNCERTAIN band around it: images from generators/sources the
+        # model never trained on often land near the boundary, and a forced
+        # REAL/FAKE there is misleading.
+        if abs(fake_p - settings.fake_threshold) < settings.uncertain_margin:
+            label = "UNCERTAIN"
+        elif fake_p >= settings.fake_threshold:
+            label = "FAKE"
+        else:
+            label = "REAL"
         result.success = True
         result.prediction = label
-        result.confidence = probs["fake"] if label == "FAKE" else probs["real"]
+        result.confidence = max(probs["fake"], probs["real"])
         result.probabilities = Probabilities(**probs)
         result.gradcam_png_base64 = cam
     except (ImageValidationError, NoFaceError) as exc:

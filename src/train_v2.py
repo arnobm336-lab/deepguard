@@ -70,7 +70,13 @@ def main():
                         num_workers=a.workers, pin_memory=torch.cuda.is_available())
 
     model = DeepFakeDetector(pretrained=True).to(device)
-    criterion = nn.CrossEntropyLoss()
+    # Inverse-frequency class weights (in case real/fake counts differ) and
+    # label smoothing, which improves calibration and reduces the model's
+    # overconfident "99% REAL" answers on out-of-distribution images.
+    counts = torch.bincount(torch.tensor(train_ds.targets), minlength=2).float()
+    class_weights = (counts.sum() / (2 * counts.clamp(min=1))).to(device)
+    print("class counts:", counts.tolist(), "weights:", class_weights.tolist())
+    criterion = nn.CrossEntropyLoss(weight=class_weights, label_smoothing=0.05)
     optimizer = Adam(model.parameters(), lr=a.lr, weight_decay=1e-4)
     scheduler = CosineAnnealingLR(optimizer, T_max=a.epochs)
     best_acc = -1.0

@@ -23,6 +23,13 @@ class Settings:
     max_upload_mb: int = int(os.environ.get("MAX_UPLOAD_MB", "10"))
     min_dimension: int = 64
     seed: int = 42
+    # Decision threshold on P(fake). Tune this on an EXTERNAL validation set
+    # (generators/sources not used in training), not on the training split.
+    # Lower = catches more fakes, at the cost of more real images flagged.
+    fake_threshold: float = float(os.environ.get("FAKE_THRESHOLD", "0.5"))
+    # Probabilities within +/- this margin of the threshold are reported as
+    # UNCERTAIN instead of a confident REAL/FAKE (out-of-distribution guard).
+    uncertain_margin: float = float(os.environ.get("UNCERTAIN_MARGIN", "0.10"))
     checkpoint_path: Path = _path("CHECKPOINT_PATH", BACKEND_DIR / "models/checkpoints/best_model.pth")
     metrics_path: Path = _path("METRICS_PATH", BACKEND_DIR / "models/metrics/metrics.json")
     data_dir: Path = _path("DATA_DIR", BACKEND_DIR / "data")
